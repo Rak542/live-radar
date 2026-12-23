@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1016">
+<title>Live Radar</title>
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Live Radar">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex">
+<style>
+:root { --ink:#e8eef2; --dim:#93a4b0; --panel:rgba(12,20,27,.86); --edge:rgba(255,255,255,.12); --go:#7dffb0; --warn:#ffcf5c; --stop:#ff8a7a; }
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; background:#0a1016; color:var(--ink); font:15px/1.4 "Segoe UI",system-ui,-apple-system,sans-serif; overflow:hidden; }
+canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+#top { touch-action:none; cursor:grab; } #top:active { cursor:grabbing; }
+.panel { position:fixed; background:var(--panel); border:1px solid var(--edge); border-radius:12px; backdrop-filter:blur(6px); }
+#info { left:max(12px,env(safe-area-inset-left)); top:max(12px,env(safe-area-inset-top)); width:350px; padding:12px 14px 10px; }
+select,button { font:inherit; color:var(--ink); background:rgba(255,255,255,.07); border:1px solid var(--edge); border-radius:8px; min-height:36px; padding:4px 10px; }
+select option { background:#14202a; color:var(--ink); }
+button { cursor:pointer; touch-action:manipulation; } button:hover,select:hover { background:rgba(255,255,255,.14); }
+:focus-visible { outline:2px solid var(--go); outline-offset:2px; }
+#station { width:100%; font-weight:600; font-size:16px; }
+#behind { font-size:21px; font-weight:600; margin:10px 0 0; font-variant-numeric:tabular-nums; color:var(--go); }
+#info.warn #behind { color:var(--warn); } #info.stop #behind { color:var(--stop); }
+#state { color:var(--ink); margin:2px 0 0; font-variant-numeric:tabular-nums; }
+.row { display:flex; gap:8px; margin-top:10px; align-items:center; } .row select { flex:1; min-width:0; }
+details { margin-top:8px; color:var(--dim); font-size:13px; } summary { cursor:pointer; } details p { margin:6px 0 0; }
+#zoom { right:max(12px,env(safe-area-inset-right)); top:max(12px,env(safe-area-inset-top)); display:flex; flex-direction:column; border-radius:10px; overflow:hidden; }
+#zoom button { border:0; border-radius:0; width:44px; height:44px; font-size:20px; background:none; } #zoom button:hover { background:rgba(255,255,255,.14); }
+#key { left:max(12px,env(safe-area-inset-left)); bottom:max(12px,env(safe-area-inset-bottom)); padding:8px 12px; width:270px; font-size:12px; color:var(--dim); }
+#bar { height:10px; border-radius:3px; margin-bottom:3px; } #key div:last-child { display:flex; justify-content:space-between; }
+#banner { left:50%; top:50%; transform:translate(-50%,-50%); padding:18px 22px; max-width:min(440px,calc(100vw - 32px)); text-align:center; font-size:17px; border-color:var(--stop); }
+#banner b { display:block; font-size:20px; margin-bottom:4px; }
+#welcome { left:50%; top:50%; transform:translate(-50%,-50%); padding:22px; width:min(400px,calc(100vw - 32px)); }
+#welcome h1 { font-size:22px; margin:0 0 6px; } #welcome p { margin:0 0 14px; color:var(--dim); } #welcome select,#welcome button { width:100%; margin-top:8px; min-height:44px; }
+#note { left:50%; bottom:70px; transform:translateX(-50%); padding:10px 16px; max-width:calc(100vw - 32px); }
+[hidden] { display:none !important; }
+@media (max-width:640px) {
+  #info { right:64px; width:auto; padding:10px 12px 8px; } #behind { font-size:18px; margin-top:8px; } #state { font-size:14px; }
+  #key { right:max(12px,env(safe-area-inset-right)); width:auto; }
+  .row select,.row button { min-height:40px; }
+}
+@media (pointer:coarse) { select { font-size:16px; } }   /* smaller, and the iPhone zooms the page when one is tapped */
+</style>
+</head>
+<body>
+<canvas id="gl" hidden></canvas>
+<canvas id="top" aria-label="Weather radar map. Drag to move, scroll or pinch to zoom."></canvas>
+
+<section id="info" class="panel" hidden>
+  <select id="station" aria-label="Radar station"></select>
+  <div id="behind"></div>
+  <div id="state" role="status"></div>
+  <div class="row">
+    <select id="turn" aria-label="How fast the line turns">
+      <option value="0">Slow, always new rain</option>
+      <option value="60">One turn a minute</option>
+      <option value="30">One turn in 30 seconds</option>
+    </select>
+    <button id="locate" title="Show me on the map and pick the closest station">My spot</button>
+  </div>
+  <details><summary>What am I looking at?</summary><p id="about"></p></details>
+</section>
+
+<div id="zoom" class="panel" hidden><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">&minus;</button><button id="home" aria-label="Back to the starting view" title="Back to the starting view">&#9678;</button></div>
+<div id="key" class="panel" hidden><div id="bar"></div><div><span>Light</span><span>Moderate</span><span>Heavy</span><span>Hail possible</span></div></div>
+<div id="banner" class="panel" role="alert" hidden></div>
+<div id="note" class="panel" role="status" hidden></div>
+
+<section id="welcome" class="panel" hidden>
+  <h1>Pick your radar</h1>
+  <p>The closest one shows rain best. Your pick is remembered on this device.</p>
+  <button id="locate2">Find the closest to me</button>
+  <select id="station2" aria-label="Radar station"></select>
+</section>
+
+<script src="map-data.js"></script>
+<script src="radar-core.js"></script>
+<script src="feed.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
